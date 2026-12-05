@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Download, FileWarning } from 'lucide-react';
 import { adminApi } from '../../../api/admin';
@@ -21,7 +21,8 @@ import { P, useCan } from '../../../lib/permissions';
 /** The payroll (IPPIS) deduction schedule for the statutory monthly contribution (BR-29). */
 export function MonthlyDeductions() {
   const can = useCan();
-  const [period, setPeriod] = useState(currentPeriod());
+  const [search] = useSearchParams();
+  const [period, setPeriod] = useState(() => (/^\d{4}-\d{2}$/.test(search.get('period') || '') ? search.get('period') : currentPeriod()));
   const [includeArrears, setIncludeArrears] = useState(true);
   const params = { period, include_arrears: includeArrears };
   const schedule = useQuery({ queryKey: ['admin', 'deduction-schedule', params], queryFn: () => adminApi.deductionSchedule(params), enabled: !!period });
@@ -57,6 +58,12 @@ export function MonthlyDeductions() {
             {data.include_arrears === false && includeArrears && (
               <Alert tone="info">{formatPeriod(data.period)} has passed, so arrears are not added; they go on the current month&apos;s schedule.</Alert>
             )}
+            {data.totals.changed > 0 && (
+              <Alert tone="warning">
+                {data.totals.changed} member{data.totals.changed > 1 ? 's' : ''} changed their monthly amount from {formatPeriod(data.period)}.
+                They are marked <strong>New</strong> below and shaded in the download: tell the payroll office.
+              </Alert>
+            )}
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <StatCard label="Members to deduct" value={data.totals.members} tone="slate" hint={`${data.product.name} · minimum ${formatNaira(data.product.minimum)}`} />
               <StatCard label="Monthly contributions" value={formatNaira(data.totals.monthly)} />
@@ -73,14 +80,19 @@ export function MonthlyDeductions() {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {data.rows.map((r) => (
-                      <tr key={r.account_id} className="hover:bg-slate-50">
+                      <tr key={r.account_id} className={r.changed ? 'bg-amber-50 hover:bg-amber-100' : 'hover:bg-slate-50'}>
                         <Td>
                           <Link to={`/admin/savings/accounts/${r.account_id}`} className="font-medium text-brand-600 hover:underline">{r.name}</Link>
                           <p className="text-xs text-slate-500">{r.membership_number}</p>
                         </Td>
                         <Td className="text-xs text-slate-600">{r.staff_number || '—'}<br />{r.ippis_number || '—'}</Td>
                         <Td>{r.department || '—'}</Td>
-                        <Td align="right"><Money value={r.monthly} /></Td>
+                        <Td align="right">
+                          <Money value={r.monthly} />
+                          {r.changed && (
+                            <p className="text-xs text-amber-700"><span className="font-semibold">New</span> · was <Money value={r.previous_monthly} /></p>
+                          )}
+                        </Td>
                         <Td align="right">{Number(r.arrears) ? <Money value={r.arrears} className="text-red-700" /> : <span className="text-slate-400">—</span>}</Td>
                         <Td align="right"><Money value={r.amount} className="font-semibold" /></Td>
                       </tr>

@@ -19,8 +19,8 @@ from apps.loans.models import Loan, LoanApplication
 from apps.loans.selectors import overdue_loans
 from apps.members.models import Member, MemberStatus
 from apps.notifications.selectors import visible_announcements
-from apps.savings.models import ProductKind
-from apps.savings.statutory import month_summary
+from apps.savings.models import MonthlyContributionChange, ProductKind
+from apps.savings.statutory import add_months, month_summary, this_month
 
 T = TransactionType
 TREND_SERIES = {
@@ -152,6 +152,18 @@ def officer_dashboard(user):
         approvals["applications_to_decide"] = LoanApplication.objects.filter(status=LoanApplication.Status.UNDER_REVIEW).count()
     if can(P.DISBURSE_LOAN):
         approvals["loans_to_disburse"] = LoanApplication.objects.filter(status=LoanApplication.Status.APPROVED).count()
+    if can(P.POST_SAVINGS_CONTRIBUTION):
+        # New monthly amounts the payroll office must be told about before next month's deduction.
+        upcoming = add_months(this_month(), 1)
+        approvals["contribution_changes"] = MonthlyContributionChange.objects.filter(
+            effective_from=upcoming, account__product__kind=ProductKind.REGULAR, account__product__is_mandatory=True
+        ).count()
+        data["contribution_changes_period"] = upcoming.strftime("%Y-%m")
+    online = Member.objects.filter(status=MemberStatus.PENDING, applied_online=True)
+    if can(P.CHANGE_MEMBER):
+        approvals["applications_to_recommend"] = online.filter(recommendation="").count()
+    if can(P.CHANGE_MEMBER_STATUS):
+        approvals["applications_to_approve"] = online.filter(recommendation="RECOMMENDED").exclude(recommended_by=user).count()
     if can(P.VIEW_CLOSURE_REQUESTS):
         approvals["closure_requests"] = AccountClosureRequest.objects.filter(status__in=AccountClosureRequest.OPEN_STATUSES).count()
     data["approvals"] = approvals

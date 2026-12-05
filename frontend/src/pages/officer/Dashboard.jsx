@@ -20,6 +20,9 @@ const APPROVALS = [
   ['applications_to_review', 'Loan applications to review', '/admin/loans'],
   ['applications_to_decide', 'Loan applications to decide', '/admin/loans'],
   ['loans_to_disburse', 'Approved loans to disburse', '/admin/loans'],
+  ['contribution_changes', 'Monthly amounts changing next month (tell payroll)', (d) => `/admin/savings/deductions?period=${d.contribution_changes_period}`],
+  ['applications_to_recommend', 'Membership applications to recommend', '/admin/members'],
+  ['applications_to_approve', 'Membership applications to approve', '/admin/members'],
   ['closure_requests', 'Open account closure requests', '/admin/closures'],
 ];
 
@@ -71,7 +74,7 @@ function MonthlyContributions({ m }) {
   );
 }
 
-function Approvals({ approvals }) {
+function Approvals({ approvals, dashboard }) {
   const items = APPROVALS.filter(([key]) => key in approvals);
   if (!items.length) return null;
   return (
@@ -80,7 +83,7 @@ function Approvals({ approvals }) {
       <ul className="divide-y divide-slate-100">
         {items.map(([key, label, to]) => (
           <li key={key}>
-            <Link to={to} className="flex items-center justify-between gap-3 px-5 py-3 text-sm hover:bg-slate-50">
+            <Link to={typeof to === 'function' ? to(dashboard) : to} className="flex items-center justify-between gap-3 px-5 py-3 text-sm hover:bg-slate-50">
               <span className="text-slate-700">{label}</span>
               <span className="flex items-center gap-2">
                 <span className={`tabular rounded-full px-2 py-0.5 text-xs font-bold ${approvals[key] ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-500'}`}>
@@ -175,7 +178,7 @@ export default function Dashboard() {
               </div>
 
               <div className="space-y-6">
-                <Approvals approvals={d.approvals} />
+                <Approvals approvals={d.approvals} dashboard={d} />
 
                 {d.loans && (
                   <Card>

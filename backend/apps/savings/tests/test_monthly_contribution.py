@@ -169,6 +169,26 @@ class TestMemberChangesTheirAmount:
         log = AuditLog.objects.get(action="savings.monthly_contribution_changed")
         assert log.metadata["by_member"] is True
 
+    def test_the_treasurer_is_told_so_payroll_can_be_updated(self, as_user, treasurer, secretary, saver, account,
+                                                              django_capture_on_commit_callbacks):
+        from django.core import mail
+
+        with django_capture_on_commit_callbacks(execute=True):
+            as_user(saver.user).post(MINE, {"amount": "12000"}, format="json")
+        note = Notification.objects.get(recipient=treasurer)
+        assert "₦5,000.00 to ₦12,000.00" in note.body and saver.membership_number in note.body
+        assert note.link == f"/admin/savings/accounts/{account.pk}"
+        assert not Notification.objects.filter(recipient=secretary).exists()  # cannot post contributions
+        assert not Notification.objects.filter(recipient=saver.user).exists()  # their own change
+        assert [m.to for m in mail.outbox] == [[treasurer.email]]
+
+    def test_the_treasurers_dashboard_counts_changes_for_next_payroll(self, as_user, treasurer, secretary, saver, account):
+        as_user(saver.user).post(MINE, {"amount": "12000"}, format="json")
+        data = as_user(treasurer).get("/api/v1/admin/dashboard/").data
+        assert data["approvals"]["contribution_changes"] == 1
+        assert data["contribution_changes_period"] == ym(add_months(this_month(), 1))
+        assert "contribution_changes" not in as_user(secretary).get("/api/v1/admin/dashboard/").data["approvals"]
+
     def test_changing_again_replaces_the_pending_change(self, as_user, saver, account):
         client = as_user(saver.user)
         client.post(MINE, {"amount": "12000"}, format="json")
@@ -286,6 +306,17 @@ class TestDeductionSchedule:
         data = as_user(treasurer).get(SCHEDULE, {"period": ym(add_months(this_month(), 1))}).data
         assert data["rows"][0]["monthly"] == "12000.00"
 
+    def test_a_changed_amount_is_marked_for_payroll(self, as_user, treasurer, saver, account):
+        as_user(saver.user).post(MINE, {"amount": "12000"}, format="json")
+        this = as_user(treasurer).get(SCHEDULE, {"period": ym(this_month())}).data
+        assert this["rows"][0]["changed"] is False and this["totals"]["changed"] == 0
+        following = as_user(treasurer).get(SCHEDULE, {"period": ym(add_months(this_month(), 1))}).data
+        row = following["rows"][0]
+        assert row["changed"] is True and row["previous_monthly"] == "5000.00"
+        assert following["totals"]["changed"] == 1
+        later = as_user(treasurer).get(SCHEDULE, {"period": ym(add_months(this_month(), 2))}).data
+        assert later["rows"][0]["changed"] is False  # payroll already has it by then
+
     def test_past_months_never_add_arrears(self, as_user, treasurer, account):
         data = as_user(treasurer).get(SCHEDULE, {"period": ym(months_ago(2))}).data
         assert data["include_arrears"] is False
@@ -304,6 +335,7 @@ class TestDeductionSchedule:
         assert sheet.cell(row=2, column=1).value == saver.membership_number
         assert Decimal(str(sheet.cell(row=2, column=6).value)) == Decimal("35000")
         assert AuditLog.objects.filter(action="savings.deduction_schedule_exported").exists()
+        assert [c.value for c in workbook["Breakdown"][1]][-1] == "Changed from"
 
         upload = io.BytesIO(response.content)
         upload.name = "deductions.xlsx"
