@@ -179,6 +179,8 @@ def tracked_accounts(product=None):
     return (
         SavingsAccount.objects.filter(product=product, cycle__isnull=True, status=SavingsAccount.Status.ACTIVE)
         .exclude(member__status__in=BLOCKED_MEMBER_STATUSES)
+        # Members who have left service are no longer deducted through payroll (settled separately).
+        .filter(member__employment_status="ACTIVE")
         .select_related("member", "member__department", "product")
         .order_by("member__membership_number")
     )
@@ -430,9 +432,14 @@ def deduction_schedule(period, *, include_arrears=True, today=None):
             "arrears": arrears,
             "amount": monthly + arrears,
         })
+    from apps.loans.selectors import left_service_to_settle, payroll_loan_deductions
+
+    loans = payroll_loan_deductions(period)
     return {
         "period": period.strftime("%Y-%m"),
         "product": {"id": str(product.pk), "code": product.code, "name": product.name, "minimum": product.min_contribution},
+        "loans": loans,
+        "left_service": left_service_to_settle(),
         "include_arrears": add_arrears,
         "reference": f"PAYROLL-{period:%Y-%m}",
         "rows": rows,
@@ -443,6 +450,10 @@ def deduction_schedule(period, *, include_arrears=True, today=None):
             "amount": sum((r["amount"] for r in rows), ZERO),
             "already_recorded": already,
             "changed": sum(1 for r in rows if r["changed"]),
+            "loans": len(loans),
+            "loans_amount": sum((r["amount"] for r in loans), ZERO),
+            "loans_starting": sum(1 for r in loans if r["starts"]),
+            "loans_ending": sum(1 for r in loans if r["ends"]),
         },
     }
 
@@ -492,6 +503,27 @@ def schedule_workbook(schedule, cooperative_name):
     for cell in breakdown[breakdown.max_row]:
         cell.font = Font(bold=True)
 
+    loans = workbook.create_sheet("Loan repayments")
+    headed(loans, ["Membership number", "Staff number", "IPPIS number", "Name", "Loan", "Product", "Deduct", "Payroll note"],
+           [20, 14, 14, 30, 16, 20, 14, 30])
+    for r in schedule["loans"]:
+        note = "New: start deducting" if r["starts"] else ""
+        if r["ends"]:
+            note = (note + "; " if note else "") + "Last deduction: stop after this month"
+        loans.append([r["membership_number"], r["staff_number"], r["ippis_number"], r["name"], r["reference"], r["product"],
+                      r["amount"], note])
+        loans.cell(row=loans.max_row, column=7).number_format = "#,##0.00"
+        if note:
+            for cell in loans[loans.max_row]:
+                cell.fill = changed_fill
+
+    if schedule["left_service"]:
+        left = workbook.create_sheet("Left service")
+        headed(left, ["Membership number", "Name", "Employment", "Running loans", "Savings", "Guarantees"], [20, 30, 16, 14, 16, 12])
+        for r in schedule["left_service"]:
+            left.append([r["membership_number"], r["name"], r["employment_status"], r["running_loans"], r["savings"], r["guarantees"]])
+            left.cell(row=left.max_row, column=5).number_format = "#,##0.00"
+
     about = workbook.create_sheet("About")
     month_label = date.fromisoformat(f"{period}-01").strftime("%B %Y")
     for line in [
@@ -503,11 +535,15 @@ def schedule_workbook(schedule, cooperative_name):
         ["Arrears included", "Yes" if schedule["include_arrears"] else "No"],
         ["Already recorded for this month (left out)", totals["already_recorded"]],
         ["Monthly amounts changed this month", totals["changed"]],
+        ["Loan repayments to deduct", totals["loans_amount"]],
+        ["Loans new to payroll / ending this month", f"{totals['loans_starting']} / {totals['loans_ending']}"],
         ["Generated", timezone.localtime().strftime("%d %b %Y %H:%M")],
         [],
         ["Send the Contributions sheet to payroll. Once the deductions are made, upload the same sheet under"],
         ["Batches as a Contributions batch (correct any amount that payroll could not deduct first)."],
         ["Rows shaded on the Breakdown sheet are members whose monthly amount changed this month: tell payroll."],
+        ["Shaded rows on Loan repayments are loans payroll must start, or stop after this month."],
+        ["Members on the Left service sheet are no longer deducted through payroll; settle them directly."],
     ]:
         about.append(line)
     about.column_dimensions["A"].width = 44

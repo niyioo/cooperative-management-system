@@ -269,7 +269,31 @@ def update_member(actor, member, **data):
     if user_fields:
         member.user.save(update_fields=[*user_fields, "updated_at"])
     record("member.updated", actor=actor, obj=member, changes=changes)
+    if "employment_status" in changes and member.employment_status != Member.EmploymentStatus.ACTIVE:
+        _tell_left_service(actor, member)
     return member
+
+
+def _tell_left_service(actor, member):
+    """A member who retires, resigns, transfers or dies leaves payroll: whoever settles accounts must know."""
+    from apps.ledger.services import posted_balance
+    from apps.loans.models import Loan
+    from apps.loans.selectors import running_guarantees
+    from apps.notifications import services as notifications
+    from apps.savings.models import SavingsAccount
+
+    loans = Loan.objects.filter(member=member, status__in=Loan.RUNNING_STATUSES).count()
+    savings = sum((posted_balance(a) for a in SavingsAccount.objects.filter(member=member, status=SavingsAccount.Status.ACTIVE)), 0)
+    guarantees = running_guarantees(member).count()
+    notifications.notify_officers(
+        P.POST_SAVINGS_WITHDRAWAL,
+        category=notifications.Category.APPROVAL,
+        title=f"{member.full_name} has left service ({member.get_employment_status_display()})",
+        body=(f"{member.full_name} ({member.membership_number}) is no longer deducted through payroll. To settle: "
+              f"{loans} running loan(s), {notifications.naira(savings)} in savings, {guarantees} loan(s) they guarantee. "
+              "Pay out or recover as agreed, then close the membership."),
+        link=f"/admin/members/{member.pk}", email=True, exclude=actor,
+    )
 
 
 # ---------------------------------------------------------------------------

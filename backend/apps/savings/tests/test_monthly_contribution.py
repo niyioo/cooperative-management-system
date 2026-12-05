@@ -327,7 +327,7 @@ class TestDeductionSchedule:
         assert response.status_code == 200
         assert response["Content-Type"].startswith("application/vnd.openxmlformats")
         workbook = load_workbook(io.BytesIO(response.content))
-        assert workbook.sheetnames == ["Contributions", "Breakdown", "About"]
+        assert workbook.sheetnames == ["Contributions", "Breakdown", "Loan repayments", "About"]
         sheet = workbook["Contributions"]
         assert [c.value for c in sheet[1]] == [
             "Membership number", "Staff number", "IPPIS number", "Name", "Product code", "Amount", "Month", "Reference",

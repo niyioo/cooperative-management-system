@@ -1,5 +1,6 @@
 # Copies the database and uploaded documents to the backup drive, keeping the
-# last 30 backups. Runs every evening once schedule-backup.ps1 has been run.
+# last 30 backups, then sends overdue-repayment reminders. Runs every evening
+# once schedule-backup.ps1 has been run.
 #   powershell -ExecutionPolicy Bypass -File backup.ps1 [-BackupDir E:\EMDI-backups]
 param([string]$BackupDir)
 
@@ -46,3 +47,6 @@ try {
     Add-Content $log "$stamp FAILED $($_.Exception.Message)"
     throw
 }
+
+# The nightly run also reminds members of overdue loan repayments (at most weekly per loan).
+docker compose exec -T backend python manage.py send_overdue_reminders

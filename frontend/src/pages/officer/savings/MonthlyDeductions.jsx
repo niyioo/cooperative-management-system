@@ -33,7 +33,7 @@ export function MonthlyDeductions() {
       <Card>
         <CardHeader
           title="Monthly deduction schedule"
-          description="What payroll should deduct from each member for the monthly contribution. The file uses the Contributions batch layout, so once payroll has deducted, upload the same sheet under Transactions › Batches."
+          description="What payroll should deduct from each member: the monthly contribution and loan repayments. Its Contributions sheet uses the batch layout, so once payroll has deducted, it can be uploaded under Transactions › Batches."
         />
         <CardBody className="flex flex-wrap items-end gap-4">
           <div className="w-44"><TextField label="Payroll month" type="month" value={period} onChange={(e) => setPeriod(e.target.value)} /></div>
@@ -62,6 +62,12 @@ export function MonthlyDeductions() {
               <Alert tone="warning">
                 {data.totals.changed} member{data.totals.changed > 1 ? 's' : ''} changed their monthly amount from {formatPeriod(data.period)}.
                 They are marked <strong>New</strong> below and shaded in the download: tell the payroll office.
+              </Alert>
+            )}
+            {(data.totals.loans_starting > 0 || data.totals.loans_ending > 0) && (
+              <Alert tone="warning">
+                Loan repayments: {data.totals.loans_starting} to <strong>start</strong> and {data.totals.loans_ending} to <strong>stop after</strong> {formatPeriod(data.period)}.
+                They are marked below and shaded in the download: tell the payroll office.
               </Alert>
             )}
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -103,6 +109,60 @@ export function MonthlyDeductions() {
                 <EmptyState title="Nothing to deduct for this month">Every member's contribution for the month is already recorded, or no member has a monthly amount.</EmptyState>
               )}
             </Card>
+            <Card>
+              <CardHeader title={`Loan repayments for ${formatPeriod(data.period)}`}
+                description={`${data.totals.loans} loan(s) · ${formatNaira(data.totals.loans_amount)}. On the “Loan repayments” sheet of the download.`} />
+              {data.loans.length ? (
+                <Table caption={`Loan repayments for ${formatPeriod(data.period)}`}>
+                  <thead>
+                    <tr><Th>Member</Th><Th>Loan</Th><Th>Payroll</Th><Th align="right">Deduct</Th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.loans.map((r) => (
+                      <tr key={r.loan_id} className={r.starts || r.ends ? 'bg-amber-50 hover:bg-amber-100' : 'hover:bg-slate-50'}>
+                        <Td>
+                          <Link to={`/admin/members/${r.member_id}`} className="font-medium text-brand-600 hover:underline">{r.name}</Link>
+                          <p className="text-xs text-slate-500">{r.membership_number}</p>
+                        </Td>
+                        <Td><Link to={`/admin/loans/${r.loan_id}`} className="text-brand-600 hover:underline">{r.reference}</Link><p className="text-xs text-slate-500">{r.product}</p></Td>
+                        <Td className="text-xs font-semibold text-amber-700">
+                          {r.starts && <p>New: start deducting</p>}
+                          {r.ends && <p>Last deduction: stop after this month</p>}
+                        </Td>
+                        <Td align="right"><Money value={r.amount} className="font-semibold" /></Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              ) : (
+                <EmptyState title="No loan repayments due this month" />
+              )}
+            </Card>
+            {data.left_service.length > 0 && (
+              <Card>
+                <CardHeader title="Left service: settle directly"
+                  description="Retired, resigned, transferred or deceased members are no longer deducted through payroll. Pay out their savings or recover what they owe, then close the membership." />
+                <Table caption="Members who have left service">
+                  <thead>
+                    <tr><Th>Member</Th><Th>Employment</Th><Th align="right">Running loans</Th><Th align="right">Savings</Th><Th align="right">Guarantees</Th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {data.left_service.map((r) => (
+                      <tr key={r.member_id} className="hover:bg-slate-50">
+                        <Td>
+                          <Link to={`/admin/members/${r.member_id}`} className="font-medium text-brand-600 hover:underline">{r.name}</Link>
+                          <p className="text-xs text-slate-500">{r.membership_number}</p>
+                        </Td>
+                        <Td>{r.employment_status}</Td>
+                        <Td align="right">{r.running_loans}</Td>
+                        <Td align="right"><Money value={r.savings} /></Td>
+                        <Td align="right">{r.guarantees}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </Card>
+            )}
           </>
         )}
       </QueryState>

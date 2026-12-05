@@ -20,9 +20,18 @@ const APPROVALS = [
   ['applications_to_review', 'Loan applications to review', '/admin/loans'],
   ['applications_to_decide', 'Loan applications to decide', '/admin/loans'],
   ['loans_to_disburse', 'Approved loans to disburse', '/admin/loans'],
-  ['contribution_changes', 'Monthly amounts changing next month (tell payroll)', (d) => `/admin/savings/deductions?period=${d.contribution_changes_period}`],
-  ['applications_to_recommend', 'Membership applications to recommend', '/admin/members'],
-  ['applications_to_approve', 'Membership applications to approve', '/admin/members'],
+  ['contribution_changes', 'Monthly amounts changing next month (tell payroll)', (d) => `/admin/savings/deductions?period=${d.contribution_changes_period}`, true],
+  ['loan_deduction_changes', 'Loan deductions starting or ending next month (tell payroll)', (d) => `/admin/savings/deductions?period=${d.contribution_changes_period}`, true],
+  ['batches_to_submit', 'Your uploaded batches not yet submitted', '/admin/transactions/batches', true],
+  ['rejected', 'Your entries or batches rejected (last 14 days)', '/admin/transactions', true],
+  ['cycles_to_close', 'Christmas Savings to close (period ended)', '/admin/savings/cycles', true],
+  ['cycles_to_pay', 'Christmas Savings closed, payout not prepared', '/admin/savings/cycles', true],
+  ['dividends_to_approve', 'Dividends calculated, awaiting approval', '/admin/dividends', true],
+  ['dividends_to_publish', 'Dividends approved, not yet published', '/admin/dividends', true],
+  ['dividends_to_pay', 'Dividends published, payment not prepared', '/admin/dividends', true],
+  ['left_service', 'Members who left service with balances to settle', '/admin/savings/deductions', true],
+  ['applications_to_recommend', 'Membership applications to recommend', '/admin/members', true],
+  ['applications_to_approve', 'Membership applications to approve', '/admin/members', true],
   ['closure_requests', 'Open account closure requests', '/admin/closures'],
 ];
 
@@ -75,7 +84,8 @@ function MonthlyContributions({ m }) {
 }
 
 function Approvals({ approvals, dashboard }) {
-  const items = APPROVALS.filter(([key]) => key in approvals);
+  // Reminders (fourth element true) appear only when something is due; core queues always show.
+  const items = APPROVALS.filter(([key, , , reminder]) => key in approvals && (!reminder || approvals[key] > 0));
   if (!items.length) return null;
   return (
     <Card>

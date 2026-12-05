@@ -219,7 +219,18 @@ def reject_entry(actor, entry, *, reason):
         metadata={"reason": reason.strip(), "type": entry.txn_type, "amount": entry.amount},
     )
     hooks.run_rejected(entry)
+    if not cancelling_own and entry.created_by_id:
+        _tell_maker(entry.created_by, f"{entry.reference} was rejected",
+                    f"{actor.get_full_name() or actor.email} rejected the {entry.get_txn_type_display().lower()} of "
+                    f"₦{entry.amount:,.2f} for {entry.member.full_name}. Reason: {reason.strip()}", "/admin/transactions")
     return entry
+
+
+def _tell_maker(user, title, body, link):
+    """The officer who recorded something a second official sent back is emailed, so it is not left undone."""
+    from apps.notifications import services as notifications
+
+    notifications.notify_user(user, category=notifications.Category.APPROVAL, title=title, body=body, link=link, email=True)
 
 
 # ---------------------------------------------------------------------------
@@ -363,6 +374,10 @@ def reject_batch(actor, batch, *, reason):
     for entry in batch.transactions.filter(status=TransactionStatus.REJECTED):
         hooks.run_rejected(entry)
     get_handler(batch.batch_type).after_reject(batch)
+    if not discarding_own and batch.created_by_id:
+        _tell_maker(batch.created_by, f"Batch {batch.reference} was rejected",
+                    f"{actor.get_full_name() or actor.email} rejected batch {batch.reference} ({batch.get_batch_type_display()}). "
+                    f"Nothing in it was posted. Reason: {reason.strip()}", f"/admin/transactions/batches/{batch.pk}")
     record(
         "batch.discarded" if discarding_own else "batch.rejected",
         actor=actor,

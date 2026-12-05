@@ -62,6 +62,14 @@ def notify_member(member, *, category, title, body, link="", email=False):
     return notification
 
 
+def notify_user(user, *, category, title, body, link="", email=False):
+    """Notify one account (an officer, say). With email=True a copy goes out once the transaction commits."""
+    notification = notify(user, category=category, title=title, body=body, link=link)
+    if email:
+        transaction.on_commit(lambda: send_notification_email(user, title=title, body=body, link=link))
+    return notification
+
+
 def notify_officers(permission, *, category, title, body, link="", email=False, exclude=None):
     """
     Notify every active officer who holds `permission` ("app_label.codename"), and
