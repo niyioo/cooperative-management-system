@@ -83,3 +83,15 @@ def test_the_secretary_recommends_and_the_chairman_approves(api, as_user, refere
 def test_departments_are_listed_for_the_form(api):
     data = api.get("/api/v1/public/departments/").data
     assert "society" in data and isinstance(data["departments"], list)
+
+
+def test_dashboards_list_applications_to_recommend_and_approve(api, as_user, referees):
+    secretary, chairman = make_officer("Cooperative Secretary"), make_officer("Cooperative Chairman")
+    member = Member.objects.get(membership_number=api.post(URL, form(), format="json").data["reference"])
+    queue = lambda user: as_user(user).get("/api/v1/admin/dashboard/").data["approvals"]  # noqa: E731
+    assert queue(secretary)["applications_to_recommend"] == 1
+    assert queue(chairman)["applications_to_approve"] == 0
+    as_user(secretary).post(f"/api/v1/admin/members/{member.pk}/recommend/", {"recommended": True}, format="json")
+    assert queue(secretary)["applications_to_recommend"] == 0
+    assert queue(secretary).get("applications_to_approve", 0) == 0  # not for whoever recommended it
+    assert queue(chairman)["applications_to_approve"] == 1

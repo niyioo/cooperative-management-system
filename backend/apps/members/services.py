@@ -17,7 +17,7 @@ from apps.accounts.perms import P
 from apps.audit.services import record
 from apps.common.exceptions import DomainError
 from apps.common.spreadsheets import SpreadsheetError
-from apps.configuration.models import Department
+from apps.configuration.models import CooperativeSettings, Department
 from apps.savings.models import ProductKind, SavingsAccount, SavingsProduct
 
 from . import importer
@@ -269,7 +269,61 @@ def update_member(actor, member, **data):
     if user_fields:
         member.user.save(update_fields=[*user_fields, "updated_at"])
     record("member.updated", actor=actor, obj=member, changes=changes)
+    if "employment_status" in changes and member.employment_status != Member.EmploymentStatus.ACTIVE:
+        _tell_left_service(actor, member)
+    sensitive = [f for f in ("bank_name", "bank_account_number", "bank_account_name", "email") if f in changes]
+    if sensitive:
+        _tell_member_of_sensitive_change(actor, member, sensitive, old_email=changes.get("email", [None])[0])
     return member
+
+
+SENSITIVE_LABELS = {"bank_name": "bank", "bank_account_number": "bank account number",
+                    "bank_account_name": "bank account name", "email": "email address"}
+
+
+def _tell_member_of_sensitive_change(actor, member, fields, *, old_email=None):
+    """
+    Bank details and the email address decide where payouts and password links go,
+    so the member is told whenever an officer changes them, at the old address too.
+    """
+    from django.conf import settings
+    from django.core.mail import send_mail
+
+    from apps.notifications import services as notifications
+
+    what = ", ".join(SENSITIVE_LABELS[f] for f in fields)
+    title = "Your account details were changed"
+    body = (f"{actor.get_full_name() or 'An officer'} changed your {what} on {timezone.localdate():%d %B %Y}. "
+            "If you did not ask for this, contact the Secretary at once.")
+    notifications.notify_member(member, category=notifications.Category.SYSTEM, title=title, body=body,
+                                link="/member/profile", email=True)
+    if old_email and old_email != member.user.email:
+        coop = CooperativeSettings.load().name
+        text = f"Dear {member.first_name},\n\n{body}\n\n{coop}"
+        transaction.on_commit(lambda: send_mail(f"{coop}: {title}", text, settings.DEFAULT_FROM_EMAIL, [old_email],
+                                                fail_silently=True))
+
+
+def _tell_left_service(actor, member):
+    """A member who retires, resigns, transfers or dies leaves payroll: whoever settles accounts must know."""
+    from apps.ledger.services import posted_balance
+    from apps.loans.models import Loan
+    from apps.loans.selectors import running_guarantees
+    from apps.notifications import services as notifications
+    from apps.savings.models import SavingsAccount
+
+    loans = Loan.objects.filter(member=member, status__in=Loan.RUNNING_STATUSES).count()
+    savings = sum((posted_balance(a) for a in SavingsAccount.objects.filter(member=member, status=SavingsAccount.Status.ACTIVE)), 0)
+    guarantees = running_guarantees(member).count()
+    notifications.notify_officers(
+        P.POST_SAVINGS_WITHDRAWAL,
+        category=notifications.Category.APPROVAL,
+        title=f"{member.full_name} has left service ({member.get_employment_status_display()})",
+        body=(f"{member.full_name} ({member.membership_number}) is no longer deducted through payroll. To settle: "
+              f"{loans} running loan(s), {notifications.naira(savings)} in savings, {guarantees} loan(s) they guarantee. "
+              "Pay out or recover as agreed, then close the membership."),
+        link=f"/admin/members/{member.pk}", email=True, exclude=actor,
+    )
 
 
 # ---------------------------------------------------------------------------

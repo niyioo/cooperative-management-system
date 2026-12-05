@@ -2,7 +2,7 @@
 The officer dashboard. Each section appears only if the officer may see that
 module, so a Secretary's dashboard shows members and closures but no balances.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncMonth
@@ -19,8 +19,8 @@ from apps.loans.models import Loan, LoanApplication
 from apps.loans.selectors import overdue_loans
 from apps.members.models import Member, MemberStatus
 from apps.notifications.selectors import visible_announcements
-from apps.savings.models import ProductKind
-from apps.savings.statutory import month_summary
+from apps.savings.models import MonthlyContributionChange, ProductKind, SavingsCycle
+from apps.savings.statutory import add_months, month_summary, this_month
 
 T = TransactionType
 TREND_SERIES = {
@@ -152,6 +152,74 @@ def officer_dashboard(user):
         approvals["applications_to_decide"] = LoanApplication.objects.filter(status=LoanApplication.Status.UNDER_REVIEW).count()
     if can(P.DISBURSE_LOAN):
         approvals["loans_to_disburse"] = LoanApplication.objects.filter(status=LoanApplication.Status.APPROVED).count()
+    if can(P.POST_SAVINGS_CONTRIBUTION):
+        # New monthly amounts the payroll office must be told about before next month's deduction.
+        upcoming = add_months(this_month(), 1)
+        approvals["contribution_changes"] = MonthlyContributionChange.objects.filter(
+            effective_from=upcoming, account__product__kind=ProductKind.REGULAR, account__product__is_mandatory=True
+        ).count()
+        data["contribution_changes_period"] = upcoming.strftime("%Y-%m")
+        # Loans payroll must start deducting, or stop after, next month.
+        from apps.loans.selectors import payroll_loan_deductions
+
+        approvals["loan_deduction_changes"] = sum(1 for r in payroll_loan_deductions(upcoming) if r["starts"] or r["ends"])
+    if can(P.POST_SAVINGS_WITHDRAWAL):
+        from apps.loans.selectors import left_service_to_settle
+
+        approvals["left_service"] = len(left_service_to_settle())
+    if can(P.MANAGE_BATCHES):
+        # Uploaded and checked, but never sent for approval: nothing posts until it is.
+        approvals["batches_to_submit"] = TransactionBatch.objects.filter(status=BatchStatus.VALIDATED, created_by=user).count()
+    if can(P.APPROVE_DIVIDENDS):
+        approvals["dividends_to_approve"] = DividendCycle.objects.filter(status=DividendCycle.Status.CALCULATED).count()
+        approvals["dividends_to_publish"] = DividendCycle.objects.filter(status=DividendCycle.Status.APPROVED).count()
+    if can(P.PAY_DIVIDENDS):
+        approvals["dividends_to_pay"] = DividendCycle.objects.filter(status=DividendCycle.Status.PUBLISHED).count()
+    if can(P.MANAGE_SAVINGS_CYCLES):
+        # Christmas deductions are refused when no cycle is open for them: set next year's up before January.
+        from apps.savings.models import SavingsProduct
+
+        today = timezone.localdate()
+        missing = 0
+        for product in SavingsProduct.objects.filter(kind=ProductKind.CYCLE, is_active=True):
+            cycles = SavingsCycle.objects.filter(product=product)
+            if today.month >= 11 and not cycles.filter(year=today.year + 1).exists():
+                missing += 1
+            elif today.month <= 10 and not cycles.filter(year=today.year, status=SavingsCycle.Status.OPEN).exists():
+                missing += 1
+        approvals["cycles_to_set_up"] = missing
+    if can(P.CHANGE_MEMBER_STATUS):
+        # Registered from a paper form as Pending: they wait for someone to activate them.
+        approvals["members_to_activate"] = Member.objects.filter(status=MemberStatus.PENDING, applied_online=False).count()
+    if can(P.CHANGE_MEMBER):
+        # Active members with an email who never set a password (their link may have expired).
+        approvals["no_login_yet"] = (
+            Member.objects.filter(status=MemberStatus.ACTIVE, user__last_login__isnull=True, user__password__startswith="!")
+            .exclude(user__email__endswith="@no-email.invalid").count()
+        )
+    if can(P.CLOSE_SAVINGS_CYCLE):
+        approvals["cycles_to_close"] = SavingsCycle.objects.filter(
+            status=SavingsCycle.Status.OPEN, end_date__lt=timezone.localdate()).count()
+    if can(P.MANAGE_BATCHES) and can(P.POST_SAVINGS_WITHDRAWAL):
+        from apps.savings.services import open_payout_batch
+
+        approvals["cycles_to_pay"] = sum(
+            1 for c in SavingsCycle.objects.filter(status=SavingsCycle.Status.CLOSED) if not open_payout_batch(c))
+    # What a second official sent back in the last two weeks.
+    since = timezone.now() - timedelta(days=14)
+    sent_back = (
+        Transaction.objects.filter(created_by=user, status=TransactionStatus.REJECTED, batch__isnull=True,
+                                   approved_at__gte=since).exclude(approved_by=user).count()
+        + TransactionBatch.objects.filter(created_by=user, status=BatchStatus.REJECTED, updated_at__gte=since,
+                                          transactions__approved_by__isnull=False).distinct().count()
+    )
+    if sent_back:
+        approvals["rejected"] = sent_back
+    online = Member.objects.filter(status=MemberStatus.PENDING, applied_online=True)
+    if can(P.CHANGE_MEMBER):
+        approvals["applications_to_recommend"] = online.filter(recommendation="").count()
+    if can(P.CHANGE_MEMBER_STATUS):
+        approvals["applications_to_approve"] = online.filter(recommendation="RECOMMENDED").exclude(recommended_by=user).count()
     if can(P.VIEW_CLOSURE_REQUESTS):
         approvals["closure_requests"] = AccountClosureRequest.objects.filter(status__in=AccountClosureRequest.OPEN_STATUSES).count()
     data["approvals"] = approvals

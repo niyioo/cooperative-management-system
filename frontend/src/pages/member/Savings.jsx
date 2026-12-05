@@ -136,7 +136,7 @@ function ChangeMonthlyContribution({ data }) {
           <ErrorAlert error={mutation.error} />
           <p>
             You now contribute <strong>{formatNaira(data.pending_change?.amount ?? data.amount)}</strong> a month. A new amount applies from next month,
-            because this month&apos;s deduction may already be with payroll.
+            because this month&apos;s deduction may already be with payroll. The Treasurer is told, so payroll can be updated.
           </p>
           <TextField label="New monthly amount (₦)" required inputMode="decimal" autoFocus
             hint={data.maximum ? `Between ${formatNaira(data.minimum)} and ${formatNaira(data.maximum)}.` : `At least ${formatNaira(data.minimum)}.`}

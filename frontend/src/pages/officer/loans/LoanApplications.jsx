@@ -171,7 +171,7 @@ export function LoanApplicationDetail() {
                     onSubmit={(v) => adminApi.loanApplications.action(a.id, 'approve', v)}
                     renderFields={({ register, errors }) => (
                       <>
-                        <p className="text-sm text-slate-600">You may approve a lower amount or a different term. Eligibility is checked again.</p>
+                        <p className="text-sm text-slate-600">You may approve a lower amount or a shorter term, never more than was asked: the guarantors agreed to that amount. Eligibility is checked again.</p>
                         <div className="grid gap-4 sm:grid-cols-2">
                           <TextField label="Approved amount (₦)" inputMode="decimal" {...register('approved_amount')} error={errors.approved_amount?.message} />
                           <TextField label="Term (months)" type="number" {...register('approved_term_months')} error={errors.approved_term_months?.message} />

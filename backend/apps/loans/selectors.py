@@ -153,6 +153,8 @@ def guarantor_problem(member):
         return f"{member.full_name} is a Christmas saver, not a member."
     if member.status != MemberStatus.ACTIVE:
         return f"{member.full_name} is not an active member."
+    if member.employment_status != member.EmploymentStatus.ACTIVE:
+        return f"{member.full_name} has left service ({member.get_employment_status_display().lower()}), so nothing can be deducted from their pay."
     if AccountClosureRequest.objects.filter(member=member, status__in=AccountClosureRequest.OPEN_STATUSES).exists():
         return f"{member.full_name} has asked to close their account."
     return None
@@ -187,3 +189,70 @@ def guarantee_room(member, exclude=None):
     """How much more `member` may guarantee, or None when there is no limit."""
     limit = guarantee_limit(member)
     return None if limit is None else limit - guarantee_exposure(member, exclude=exclude)
+
+
+def payroll_loan_deductions(period):
+    """
+    What payroll should deduct for running loans in the month starting `period`:
+    each loan's instalments due that month. A loan whose first instalment falls in
+    the month is new to payroll; one whose last instalment falls in it ends, so
+    payroll must stop deducting it afterwards. Members who have left service are
+    not deducted through payroll and are left out.
+    """
+    from apps.members.models import Member
+
+    end = period.replace(year=period.year + (period.month == 12), month=period.month % 12 + 1)
+    loans = (
+        Loan.objects.filter(status__in=Loan.RUNNING_STATUSES, installments__due_date__gte=period, installments__due_date__lt=end,
+                            member__employment_status=Member.EmploymentStatus.ACTIVE)
+        .distinct().select_related("member", "member__department", "product").order_by("member__membership_number", "reference")
+    )
+    rows = []
+    for loan in loans:
+        due = [i for i in loan.installments.all() if period <= i.due_date < end]
+        rows.append({
+            "loan_id": str(loan.pk),
+            "reference": loan.reference,
+            "member_id": str(loan.member_id),
+            "membership_number": loan.member.membership_number,
+            "staff_number": loan.member.staff_number or "",
+            "ippis_number": loan.member.ippis_number or "",
+            "name": loan.member.full_name,
+            "product": loan.product.name,
+            "amount": sum((i.principal_due + i.interest_due for i in due), ZERO),
+            "starts": period <= loan.first_due_date < end,
+            "ends": period <= loan.maturity_date < end,
+        })
+    return rows
+
+
+def left_service_to_settle():
+    """
+    Members who have retired, resigned, transferred or died but are still members,
+    with what remains to settle: running loans, savings to pay out, loans they guarantee.
+    """
+    from apps.ledger.services import posted_balance
+    from apps.members.models import Member, MemberStatus
+    from apps.savings.models import SavingsAccount
+
+    members = (
+        Member.objects.exclude(employment_status=Member.EmploymentStatus.ACTIVE)
+        .exclude(status__in=[MemberStatus.CLOSED])
+        .select_related("department").order_by("membership_number")
+    )
+    result = []
+    for member in members:
+        loans = list(Loan.objects.filter(member=member, status__in=Loan.RUNNING_STATUSES))
+        savings = sum((posted_balance(a) for a in SavingsAccount.objects.filter(member=member, status=SavingsAccount.Status.ACTIVE)), ZERO)
+        guarantees = running_guarantees(member).count()
+        if loans or savings > 0 or guarantees:
+            result.append({
+                "member_id": str(member.pk),
+                "membership_number": member.membership_number,
+                "name": member.full_name,
+                "employment_status": member.get_employment_status_display(),
+                "running_loans": len(loans),
+                "savings": savings,
+                "guarantees": guarantees,
+            })
+    return result

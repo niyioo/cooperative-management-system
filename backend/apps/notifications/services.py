@@ -9,6 +9,7 @@ functions below; each is permission-checked and audited.
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.perms import P
@@ -59,6 +60,36 @@ def notify_member(member, *, category, title, body, link="", email=False):
         user = member.user
         transaction.on_commit(lambda: send_notification_email(user, title=title, body=body, link=link))
     return notification
+
+
+def notify_user(user, *, category, title, body, link="", email=False):
+    """Notify one account (an officer, say). With email=True a copy goes out once the transaction commits."""
+    notification = notify(user, category=category, title=title, body=body, link=link)
+    if email:
+        transaction.on_commit(lambda: send_notification_email(user, title=title, body=body, link=link))
+    return notification
+
+
+def notify_officers(permission, *, category, title, body, link="", email=False, exclude=None):
+    """
+    Notify every active officer who holds `permission` ("app_label.codename"), and
+    super administrators, except `exclude`. With email=True each also gets a copy
+    once the surrounding transaction commits.
+    """
+    from apps.accounts.models import User
+
+    app_label, codename = permission.split(".")
+    officers = User.objects.filter(is_active=True, is_staff_officer=True).filter(
+        Q(is_superuser=True) | Q(groups__permissions__codename=codename, groups__permissions__content_type__app_label=app_label)
+    ).distinct()
+    if exclude is not None:
+        officers = officers.exclude(pk=exclude.pk)
+    sent = []
+    for officer in officers:
+        sent.append(notify(officer, category=category, title=title, body=body, link=link))
+        if email:
+            transaction.on_commit(lambda user=officer: send_notification_email(user, title=title, body=body, link=link))
+    return sent
 
 
 def notify_members(members, *, category, title, body, link=""):

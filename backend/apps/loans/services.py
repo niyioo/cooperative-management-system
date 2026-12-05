@@ -476,6 +476,13 @@ def approve_application(actor, application, *, approved_amount=None, approved_te
         raise DomainError("You collated this application, so another official must approve it.", code="maker_checker")
     amount = to_money(approved_amount) if approved_amount is not None else application.amount_requested
     term = approved_term_months or application.term_months
+    # The member and the guarantors agreed to what was asked: an official may lower it, not raise it.
+    if amount > application.amount_requested:
+        _field_error("approved_amount", f"You can approve up to the ₦{application.amount_requested:,.2f} asked for, not more.",
+                     "more_than_requested")
+    if term > application.term_months:
+        _field_error("approved_term_months", f"You can approve up to the {application.term_months} months asked for, not longer.",
+                     "longer_than_requested")
 
     result = evaluate(application.member, application.product, amount=amount, term_months=term, exclude_application=application)
     failures = hard_failures(result)
@@ -773,6 +780,23 @@ def _allocate_repayment(entry):
         loan.completed_on = entry.value_date
         loan.save(update_fields=["status", "completed_on", "updated_at"])
         record("loan.completed", actor=entry.approved_by or entry.created_by, obj=loan)
+        _tell_loan_completed(loan)
+
+
+def _tell_loan_completed(loan):
+    """The borrower and the guarantors are told the loan is repaid; payroll stops deducting it."""
+    notifications.notify_member(
+        loan.member, category=notifications.Category.LOAN, title=f"Loan {loan.reference} fully repaid",
+        body=f"Your {loan.product.name} {loan.reference} is fully repaid. No more deductions will be made for it.",
+        link=notifications.link("loan", id=loan.pk), email=True,
+    )
+    accepted = LoanGuarantor.objects.filter(application_id=loan.application_id, status=LoanGuarantor.Status.ACCEPTED)
+    for guarantee in accepted.select_related("guarantor"):
+        notifications.notify_member(
+            guarantee.guarantor, category=notifications.Category.LOAN, title=f"Your guarantee for {loan.member.full_name} has ended",
+            body=f"{loan.member.full_name}'s loan {loan.reference} is fully repaid, so you no longer stand behind it.",
+            link=notifications.link("guarantees"), email=True,
+        )
 
 
 @on_reversed(TransactionType.LOAN_REPAYMENT)
@@ -813,6 +837,16 @@ def mark_default(actor, loan, *, reason):
         body="Repayments on this loan are overdue. Please contact the cooperative secretariat to arrange payment.",
         link=notifications.link("loan", id=loan.pk),
     )
+    # The guarantors stand behind it, so they are told too.
+    accepted = LoanGuarantor.objects.filter(application_id=loan.application_id, status=LoanGuarantor.Status.ACCEPTED)
+    for guarantee in accepted.select_related("guarantor"):
+        notifications.notify_member(
+            guarantee.guarantor, category=notifications.Category.LOAN,
+            title=f"A loan you guarantee is in default: {loan.member.full_name}",
+            body=(f"{loan.member.full_name}'s loan {loan.reference} is in default. As a guarantor of "
+                  f"{notifications.naira(guarantee.amount_guaranteed)}, please speak to them or to the Secretary."),
+            link=notifications.link("guarantees"), email=True,
+        )
     return loan
 
 

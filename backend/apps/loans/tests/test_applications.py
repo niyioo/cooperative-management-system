@@ -3,11 +3,14 @@ from decimal import Decimal
 
 import pytest
 from django.core.exceptions import PermissionDenied
+from django.utils import timezone
 
 from apps.common.exceptions import DomainError
+from apps.ledger.models import Transaction
 from apps.loans import services
 from apps.loans.models import LoanApplication, LoanGuarantor
 from apps.members.models import Member
+from apps.savings.models import SavingsAccount
 from tests.factories import MemberFactory, make_officer
 
 from .helpers import give_savings
@@ -90,8 +93,18 @@ class TestWorkflow:
     def test_approval_rechecks_eligibility(self, as_user, loan_officer, chairman, borrower, product):
         application_id = on_behalf(as_user(loan_officer), borrower, product).data["id"]
         as_user(loan_officer).post(f"{APPS}{application_id}/start-review/")
-        response = as_user(chairman).post(f"{APPS}{application_id}/approve/", {"approved_amount": "300000"})
+        # Savings fall after review (₦100,000 -> ₦40,000), so ₦120,000 is now more than twice the savings.
+        account = SavingsAccount.objects.get(member=borrower, product__code="REGULAR")
+        Transaction.objects.create(member=borrower, txn_type="SAVINGS_WITHDRAWAL", entry_side="DEBIT", amount=Decimal("60000"),
+                                   savings_account=account, status="POSTED", posted_at=timezone.now())
+        response = as_user(chairman).post(f"{APPS}{application_id}/approve/", {})
         assert code(response) == "not_eligible"
+
+    def test_approval_cannot_exceed_the_request(self, as_user, loan_officer, chairman, borrower, product):
+        application_id = on_behalf(as_user(loan_officer), borrower, product).data["id"]
+        as_user(loan_officer).post(f"{APPS}{application_id}/start-review/")
+        response = as_user(chairman).post(f"{APPS}{application_id}/approve/", {"approved_amount": "150000"})
+        assert code(response) == "more_than_requested"
 
     def test_return_edit_and_resubmit(self, as_user, loan_officer, borrower, product):
         client = as_user(loan_officer)
