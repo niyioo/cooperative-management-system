@@ -57,6 +57,7 @@ export function ContributeButton({ account, size = 'sm' }) {
           </div>
           <TextField label="Payment reference" {...register('external_reference')} error={errors.external_reference?.message} hint="e.g. payroll deduction or bank teller number" />
           <TextField label="Description" {...register('description')} error={errors.description?.message} />
+          <p className="text-xs text-slate-500">Recorded by hand, it waits for a second official to approve it before it counts.</p>
         </>
       )} />
   );

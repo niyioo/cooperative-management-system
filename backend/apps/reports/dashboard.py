@@ -175,6 +175,28 @@ def officer_dashboard(user):
         approvals["dividends_to_publish"] = DividendCycle.objects.filter(status=DividendCycle.Status.APPROVED).count()
     if can(P.PAY_DIVIDENDS):
         approvals["dividends_to_pay"] = DividendCycle.objects.filter(status=DividendCycle.Status.PUBLISHED).count()
+    if can(P.MANAGE_SAVINGS_CYCLES):
+        # Christmas deductions are refused when no cycle is open for them: set next year's up before January.
+        from apps.savings.models import SavingsProduct
+
+        today = timezone.localdate()
+        missing = 0
+        for product in SavingsProduct.objects.filter(kind=ProductKind.CYCLE, is_active=True):
+            cycles = SavingsCycle.objects.filter(product=product)
+            if today.month >= 11 and not cycles.filter(year=today.year + 1).exists():
+                missing += 1
+            elif today.month <= 10 and not cycles.filter(year=today.year, status=SavingsCycle.Status.OPEN).exists():
+                missing += 1
+        approvals["cycles_to_set_up"] = missing
+    if can(P.CHANGE_MEMBER_STATUS):
+        # Registered from a paper form as Pending: they wait for someone to activate them.
+        approvals["members_to_activate"] = Member.objects.filter(status=MemberStatus.PENDING, applied_online=False).count()
+    if can(P.CHANGE_MEMBER):
+        # Active members with an email who never set a password (their link may have expired).
+        approvals["no_login_yet"] = (
+            Member.objects.filter(status=MemberStatus.ACTIVE, user__last_login__isnull=True, user__password__startswith="!")
+            .exclude(user__email__endswith="@no-email.invalid").count()
+        )
     if can(P.CLOSE_SAVINGS_CYCLE):
         approvals["cycles_to_close"] = SavingsCycle.objects.filter(
             status=SavingsCycle.Status.OPEN, end_date__lt=timezone.localdate()).count()

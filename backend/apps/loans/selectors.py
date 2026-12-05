@@ -153,6 +153,8 @@ def guarantor_problem(member):
         return f"{member.full_name} is a Christmas saver, not a member."
     if member.status != MemberStatus.ACTIVE:
         return f"{member.full_name} is not an active member."
+    if member.employment_status != member.EmploymentStatus.ACTIVE:
+        return f"{member.full_name} has left service ({member.get_employment_status_display().lower()}), so nothing can be deducted from their pay."
     if AccountClosureRequest.objects.filter(member=member, status__in=AccountClosureRequest.OPEN_STATUSES).exists():
         return f"{member.full_name} has asked to close their account."
     return None

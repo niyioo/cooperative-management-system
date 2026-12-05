@@ -129,7 +129,7 @@ def test_overdue_borrowers_are_reminded_at_most_weekly(super_admin, chairman, pr
     member = MemberFactory()
     started = this_month() - datetime.timedelta(days=200)
     loan = running_loan(super_admin, chairman, product, member, started=started, term_months=12)
-    call_command("send_overdue_reminders")
-    call_command("send_overdue_reminders")
+    call_command("send_reminders")
+    call_command("send_reminders")
     reminders = Notification.objects.filter(recipient=member.user, title=f"Repayment overdue on loan {loan.reference}")
     assert reminders.count() == 1

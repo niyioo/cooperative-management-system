@@ -24,6 +24,7 @@ const APPROVALS = [
   ['loan_deduction_changes', 'Loan deductions starting or ending next month (tell payroll)', (d) => `/admin/savings/deductions?period=${d.contribution_changes_period}`, true],
   ['batches_to_submit', 'Your uploaded batches not yet submitted', '/admin/transactions/batches', true],
   ['rejected', 'Your entries or batches rejected (last 14 days)', '/admin/transactions', true],
+  ['cycles_to_set_up', 'Christmas Savings cycle for the coming months not set up', '/admin/savings/cycles', true],
   ['cycles_to_close', 'Christmas Savings to close (period ended)', '/admin/savings/cycles', true],
   ['cycles_to_pay', 'Christmas Savings closed, payout not prepared', '/admin/savings/cycles', true],
   ['dividends_to_approve', 'Dividends calculated, awaiting approval', '/admin/dividends', true],
@@ -32,6 +33,8 @@ const APPROVALS = [
   ['left_service', 'Members who left service with balances to settle', '/admin/savings/deductions', true],
   ['applications_to_recommend', 'Membership applications to recommend', '/admin/members', true],
   ['applications_to_approve', 'Membership applications to approve', '/admin/members', true],
+  ['members_to_activate', 'Registered members waiting to be activated', '/admin/members', true],
+  ['no_login_yet', 'Members who have not set up their login (resend the link)', '/admin/members', true],
   ['closure_requests', 'Open account closure requests', '/admin/closures'],
 ];
 

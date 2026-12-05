@@ -476,6 +476,13 @@ def approve_application(actor, application, *, approved_amount=None, approved_te
         raise DomainError("You collated this application, so another official must approve it.", code="maker_checker")
     amount = to_money(approved_amount) if approved_amount is not None else application.amount_requested
     term = approved_term_months or application.term_months
+    # The member and the guarantors agreed to what was asked: an official may lower it, not raise it.
+    if amount > application.amount_requested:
+        _field_error("approved_amount", f"You can approve up to the ₦{application.amount_requested:,.2f} asked for, not more.",
+                     "more_than_requested")
+    if term > application.term_months:
+        _field_error("approved_term_months", f"You can approve up to the {application.term_months} months asked for, not longer.",
+                     "longer_than_requested")
 
     result = evaluate(application.member, application.product, amount=amount, term_months=term, exclude_application=application)
     failures = hard_failures(result)
@@ -830,6 +837,16 @@ def mark_default(actor, loan, *, reason):
         body="Repayments on this loan are overdue. Please contact the cooperative secretariat to arrange payment.",
         link=notifications.link("loan", id=loan.pk),
     )
+    # The guarantors stand behind it, so they are told too.
+    accepted = LoanGuarantor.objects.filter(application_id=loan.application_id, status=LoanGuarantor.Status.ACCEPTED)
+    for guarantee in accepted.select_related("guarantor"):
+        notifications.notify_member(
+            guarantee.guarantor, category=notifications.Category.LOAN,
+            title=f"A loan you guarantee is in default: {loan.member.full_name}",
+            body=(f"{loan.member.full_name}'s loan {loan.reference} is in default. As a guarantor of "
+                  f"{notifications.naira(guarantee.amount_guaranteed)}, please speak to them or to the Secretary."),
+            link=notifications.link("guarantees"), email=True,
+        )
     return loan
 
 

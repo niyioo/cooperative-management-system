@@ -17,7 +17,7 @@ from apps.accounts.perms import P
 from apps.audit.services import record
 from apps.common.exceptions import DomainError
 from apps.common.spreadsheets import SpreadsheetError
-from apps.configuration.models import Department
+from apps.configuration.models import CooperativeSettings, Department
 from apps.savings.models import ProductKind, SavingsAccount, SavingsProduct
 
 from . import importer
@@ -271,7 +271,37 @@ def update_member(actor, member, **data):
     record("member.updated", actor=actor, obj=member, changes=changes)
     if "employment_status" in changes and member.employment_status != Member.EmploymentStatus.ACTIVE:
         _tell_left_service(actor, member)
+    sensitive = [f for f in ("bank_name", "bank_account_number", "bank_account_name", "email") if f in changes]
+    if sensitive:
+        _tell_member_of_sensitive_change(actor, member, sensitive, old_email=changes.get("email", [None])[0])
     return member
+
+
+SENSITIVE_LABELS = {"bank_name": "bank", "bank_account_number": "bank account number",
+                    "bank_account_name": "bank account name", "email": "email address"}
+
+
+def _tell_member_of_sensitive_change(actor, member, fields, *, old_email=None):
+    """
+    Bank details and the email address decide where payouts and password links go,
+    so the member is told whenever an officer changes them, at the old address too.
+    """
+    from django.conf import settings
+    from django.core.mail import send_mail
+
+    from apps.notifications import services as notifications
+
+    what = ", ".join(SENSITIVE_LABELS[f] for f in fields)
+    title = "Your account details were changed"
+    body = (f"{actor.get_full_name() or 'An officer'} changed your {what} on {timezone.localdate():%d %B %Y}. "
+            "If you did not ask for this, contact the Secretary at once.")
+    notifications.notify_member(member, category=notifications.Category.SYSTEM, title=title, body=body,
+                                link="/member/profile", email=True)
+    if old_email and old_email != member.user.email:
+        coop = CooperativeSettings.load().name
+        text = f"Dear {member.first_name},\n\n{body}\n\n{coop}"
+        transaction.on_commit(lambda: send_mail(f"{coop}: {title}", text, settings.DEFAULT_FROM_EMAIL, [old_email],
+                                                fail_silently=True))
 
 
 def _tell_left_service(actor, member):
